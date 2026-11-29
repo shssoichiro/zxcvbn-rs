@@ -1,3 +1,10 @@
+**Version 3.1.2**
+
+- Bump all dependencies
+- Drop chrono dependency on wasm32 (RUSTSEC-2026-0543)
+- Preserve unsaturated guess magnitude past u64 limits
+- Saturate guess arithmetic in scoring instead of overflowing
+
 **Version 3.1.1**
 
 - Bump all dependencies

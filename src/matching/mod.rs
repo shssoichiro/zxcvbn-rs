@@ -774,15 +774,11 @@ fn map_ints_to_ymd(first: u16, second: u16, third: u16) -> Option<(i32, i8, i8)>
     let possible_year_splits = &[(third, first, second), (first, second, third)];
     for &(year, second, third) in possible_year_splits {
         if (DATE_MIN_YEAR..=DATE_MAX_YEAR).contains(&year) {
-            let dm = map_ints_to_md(second, third);
-            if let Some(dm) = dm {
-                return Some((i32::from(year), dm.0, dm.1));
-            } else {
-                // for a candidate that includes a four-digit year,
-                // when the remaining ints don't match to a day and month,
-                // it is not a date.
-                return None;
-            }
+            // for a candidate that includes a four-digit year,
+            // when the remaining ints don't match to a day and month,
+            // it is not a date, so return `None`.
+            let dm = map_ints_to_md(second, third)?;
+            return Some((i32::from(year), dm.0, dm.1));
         }
     }
 
