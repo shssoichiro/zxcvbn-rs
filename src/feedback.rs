@@ -181,8 +181,11 @@ pub(crate) fn get_feedback(score: Score, sequence: &[Match]) -> Option<Feedback>
         return None;
     }
 
+    // tie feedback to the longest match for longer sequences,
+    // the first one wins if several are equally long
     let longest_match = sequence
         .iter()
+        .rev()
         .max_by_key(|x| x.token.chars().count())
         .unwrap();
     let mut feedback = get_match_feedback(longest_match, sequence.len() == 1);
@@ -247,18 +250,22 @@ fn get_dictionary_match_feedback(
     is_sole_match: bool,
 ) -> Feedback {
     let warning: Option<Warning> = match pattern.dictionary_name {
-        DictionaryType::Passwords => Some(if is_sole_match && !pattern.l33t && !pattern.reversed {
-            let rank = pattern.rank;
-            if rank <= 10 {
-                Warning::ThisIsATop10Password
-            } else if rank <= 100 {
-                Warning::ThisIsATop100Password
+        DictionaryType::Passwords => {
+            if is_sole_match && !pattern.l33t && !pattern.reversed {
+                let rank = pattern.rank;
+                Some(if rank <= 10 {
+                    Warning::ThisIsATop10Password
+                } else if rank <= 100 {
+                    Warning::ThisIsATop100Password
+                } else {
+                    Warning::ThisIsACommonPassword
+                })
+            } else if matches!(cur_match.guesses, Some(guesses) if guesses <= 10_000) {
+                Some(Warning::ThisIsSimilarToACommonlyUsedPassword)
             } else {
-                Warning::ThisIsACommonPassword
+                None
             }
-        } else {
-            Warning::ThisIsSimilarToACommonlyUsedPassword
-        }),
+        }
         DictionaryType::English => {
             if is_sole_match {
                 Some(Warning::AWordByItselfIsEasyToGuess)
@@ -282,9 +289,11 @@ fn get_dictionary_match_feedback(
         return Feedback::default();
     }
 
-    if word.chars().next().unwrap().is_uppercase() {
+    let upper = word.chars().filter(|c| c.is_uppercase()).count();
+    let lower = word.chars().filter(|c| c.is_lowercase()).count();
+    if upper == 1 && word.starts_with(char::is_uppercase) && word.chars().count() > 1 {
         suggestions.push(Suggestion::CapitalizationDoesntHelpVeryMuch);
-    } else if word.chars().all(char::is_uppercase) {
+    } else if upper > 0 && lower == 0 {
         suggestions.push(Suggestion::AllUppercaseIsAlmostAsEasyToGuessAsAllLowercase);
     }
 
@@ -332,6 +341,70 @@ mod tests {
         assert_eq!(
             entropy.feedback.unwrap().warning,
             Some(Warning::ThisIsSimilarToACommonlyUsedPassword)
+        );
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+    fn test_similar_password_feedback_only_for_guessable_matches() {
+        use crate::zxcvbn;
+
+        // "vavilon" is far down the password list and needs more than 10^4 guesses
+        let entropy = zxcvbn("vavilon87", &[]);
+        assert_eq!(entropy.feedback.unwrap().warning, None);
+
+        let entropy = zxcvbn("summerMonday", &[]);
+        assert_eq!(
+            entropy.feedback.unwrap().warning,
+            Some(Warning::ThisIsSimilarToACommonlyUsedPassword)
+        );
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+    fn test_feedback_uses_first_of_equally_long_matches() {
+        use crate::zxcvbn;
+
+        // "zina" and "1964" have the same length
+        let entropy = zxcvbn("zina1964", &[]);
+        let feedback = entropy.feedback.unwrap();
+        assert_eq!(
+            feedback.warning,
+            Some(Warning::CommonNamesAndSurnamesAreEasyToGuess)
+        );
+        assert_eq!(feedback.suggestions, vec![Suggestion::AddAnotherWordOrTwo]);
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+    fn test_capitalization_feedback() {
+        use crate::zxcvbn;
+
+        let suggestions = |password| zxcvbn(password, &[]).feedback.unwrap().suggestions;
+
+        assert_eq!(
+            suggestions("Password"),
+            vec![
+                Suggestion::AddAnotherWordOrTwo,
+                Suggestion::CapitalizationDoesntHelpVeryMuch,
+            ]
+        );
+        for password in ["PASSWORD", "PASSWORD1"] {
+            assert_eq!(
+                suggestions(password),
+                vec![
+                    Suggestion::AddAnotherWordOrTwo,
+                    Suggestion::AllUppercaseIsAlmostAsEasyToGuessAsAllLowercase,
+                ]
+            );
+        }
+        assert_eq!(
+            suggestions("PassWord"),
+            vec![Suggestion::AddAnotherWordOrTwo]
+        );
+        assert_eq!(
+            suggestions("password"),
+            vec![Suggestion::AddAnotherWordOrTwo]
         );
     }
 
